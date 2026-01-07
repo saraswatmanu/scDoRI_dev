@@ -2,6 +2,8 @@ import numpy as np
 import scipy.sparse as sp
 import torch
 
+from .constants import NUMPY_DTYPE
+
 
 def create_minibatch(device, index_matrix, rna_anndata, atac_anndata, num_cells, tf_indices, encoding_batch_onehot):
     """
@@ -51,22 +53,30 @@ def create_minibatch(device, index_matrix, rna_anndata, atac_anndata, num_cells,
     if sp.issparse(rna_input):
         rna_input = rna_input.toarray()
 
-    # Convert ATAC insertions to fragment counts
-    atac_input = (np.array(atac_input) + 1) // 2
-    rna_input = np.array(rna_input)
+    # Convert to float32 explicitly to avoid dtype issues
+    # ATAC: Convert insertions to fragment counts using float division
+    atac_input = np.asarray(atac_input, dtype=NUMPY_DTYPE)
+    atac_input = (atac_input + 1) / 2  # Use float division instead of integer division
 
-    library_size_atac = atac_input.sum(axis=1).reshape(-1, 1) + 1e-8
-    library_size_rna = rna_input.sum(axis=1).reshape(-1, 1) + 1e-8
-    library_size = np.concatenate((np.log(library_size_rna), np.log(library_size_atac)), axis=1)
+    rna_input = np.asarray(rna_input, dtype=NUMPY_DTYPE)
 
-    input_data = np.concatenate((rna_input, atac_input), axis=1)
-    input_matrix = torch.from_numpy(input_data).to(device, dtype=torch.float)
+    # Compute library sizes with explicit dtype
+    library_size_atac = atac_input.sum(axis=1, keepdims=True) + 1e-8
+    library_size_rna = rna_input.sum(axis=1, keepdims=True) + 1e-8
+    library_size = np.concatenate((np.log(library_size_rna), np.log(library_size_atac)), axis=1).astype(NUMPY_DTYPE)
 
-    input_batch = torch.from_numpy(encoding_batch_onehot[index_train, :]).to(device, dtype=torch.float)
+    # Concatenate inputs with explicit dtype
+    input_data = np.concatenate((rna_input, atac_input), axis=1).astype(NUMPY_DTYPE)
+    input_matrix = torch.from_numpy(input_data).to(device, dtype=torch.float32)
 
-    tf_exp = torch.from_numpy(rna_input[:, tf_indices]).to(device, dtype=torch.float)
+    # Ensure batch encoding is float32
+    input_batch = torch.from_numpy(encoding_batch_onehot[index_train, :].astype(NUMPY_DTYPE)).to(device, dtype=torch.float32)
 
-    library_size_value = torch.from_numpy(library_size).to(device, dtype=torch.float)
-    num_cells_value = torch.from_numpy(num_cells[index_train, :]).to(device, dtype=torch.float)
+    # TF expression with explicit dtype
+    tf_exp = torch.from_numpy(rna_input[:, tf_indices].astype(NUMPY_DTYPE)).to(device, dtype=torch.float32)
+
+    # Library sizes and num_cells with explicit dtype
+    library_size_value = torch.from_numpy(library_size).to(device, dtype=torch.float32)
+    num_cells_value = torch.from_numpy(num_cells[index_train, :].astype(NUMPY_DTYPE)).to(device, dtype=torch.float32)
 
     return (input_matrix, tf_exp, library_size_value, num_cells_value, input_batch)

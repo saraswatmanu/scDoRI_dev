@@ -6,10 +6,17 @@ import scipy.sparse as sp
 import torch
 from tqdm import tqdm
 
+from .constants import NUMPY_DTYPE
 from .data_io import save_model_weights
 from .dataloader import create_minibatch
 from .evaluation import get_latent_topics
-from .utils import log_nb_positive
+from .utils import (
+    check_for_nan_inf,
+    ensure_torch_dtype,
+    log_nb_positive,
+    safe_divide_torch,
+    safe_normalize_rows_numpy,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -137,16 +144,24 @@ def get_tf_expression(
         rna_tf_vals = rna_anndata.X[:, tf_indices]
         if sp.issparse(rna_tf_vals):
             rna_tf_vals = rna_tf_vals.todense()
-        rna_tf_vals = np.array(rna_tf_vals)
+        # Ensure explicit float32 dtype
+        rna_tf_vals = np.asarray(rna_tf_vals, dtype=NUMPY_DTYPE)
 
+        # Use safe normalization to avoid division by zero
         median_cell = np.median(rna_tf_vals.sum(axis=1))
-        rna_tf_vals = median_cell * (rna_tf_vals / rna_tf_vals.sum(axis=1, keepdims=True))
-        topic_tf = np.array([rna_tf_vals[top_k_indices[:, t], :].mean(axis=0) for t in range(model.num_topics)])
-        topic_tf = torch.from_numpy(topic_tf)
+        rna_tf_vals_normalized = safe_normalize_rows_numpy(rna_tf_vals, fill_value=0.0)
+        rna_tf_vals = median_cell * rna_tf_vals_normalized
+
+        topic_tf = np.array([rna_tf_vals[top_k_indices[:, t], :].mean(axis=0) for t in range(model.num_topics)], dtype=NUMPY_DTYPE)
+        topic_tf = ensure_torch_dtype(topic_tf, dtype=torch.float32)
 
         preds_tf_denoised_min, _ = torch.min(topic_tf, dim=1, keepdim=True)
         preds_tf_denoised_max, _ = torch.max(topic_tf, dim=1, keepdim=True)
-        topic_tf = (topic_tf - preds_tf_denoised_min) / (preds_tf_denoised_max - preds_tf_denoised_min + 1e-9)
+        topic_tf = safe_divide_torch(
+            topic_tf - preds_tf_denoised_min,
+            preds_tf_denoised_max - preds_tf_denoised_min,
+            fill_value=0.0
+        )
         topic_tf[topic_tf < config_file.tf_expression_clamp] = 0
         topic_tf = topic_tf.to(device)
         return topic_tf
@@ -157,7 +172,11 @@ def get_tf_expression(
 
         preds_tf_denoised_min, _ = torch.min(topic_tf, dim=1, keepdim=True)
         preds_tf_denoised_max, _ = torch.max(topic_tf, dim=1, keepdim=True)
-        tf_normalised = (topic_tf - preds_tf_denoised_min) / (preds_tf_denoised_max - preds_tf_denoised_min + 1e-9)
+        tf_normalised = safe_divide_torch(
+            topic_tf - preds_tf_denoised_min,
+            preds_tf_denoised_max - preds_tf_denoised_min,
+            fill_value=0.0
+        )
         tf_normalised[tf_normalised < config_file.tf_expression_clamp] = 0
         topic_tf = tf_normalised.to(device)
         return topic_tf

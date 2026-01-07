@@ -5,6 +5,8 @@ import numpy as np
 import scanpy as sc
 import torch
 
+from .constants import NUMPY_DTYPE
+
 logger = logging.getLogger(__name__)
 
 
@@ -61,11 +63,14 @@ def load_scdori_inputs(config_file):
     atac_metacell = sc.read_h5ad(atac_path)
 
     logger.info(f"Loading gene-peak dist from {dist_path}")
-    gene_peak_dist = torch.from_numpy(np.load(dist_path))
+    gene_peak_dist_np = np.load(dist_path).astype(NUMPY_DTYPE)
+    gene_peak_dist = torch.from_numpy(gene_peak_dist_np).float()
 
     logger.info(f"Loading insilico embeddings from {act_path} & {rep_path}")
-    insilico_act = torch.from_numpy(np.load(act_path))
-    insilico_rep = torch.from_numpy(np.load(rep_path))
+    insilico_act_np = np.load(act_path).astype(NUMPY_DTYPE)
+    insilico_rep_np = np.load(rep_path).astype(NUMPY_DTYPE)
+    insilico_act = torch.from_numpy(insilico_act_np).float()
+    insilico_rep = torch.from_numpy(insilico_rep_np).float()
 
     return rna_metacell, atac_metacell, gene_peak_dist, insilico_act, insilico_rep
 
